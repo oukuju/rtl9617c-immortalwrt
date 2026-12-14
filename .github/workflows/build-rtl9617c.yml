@@ -9,7 +9,6 @@ on:
       - '.github/workflows/build-rtl9617c.yml'
   schedule:
     # 每天 04:00（UTC，即北京时间 12:00）自动构建一次；不需要可删除本段
- #   - cron: '0 4 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
