@@ -4,11 +4,9 @@ on:
   workflow_dispatch:
   push:
     branches: [ master, main ]
-    paths:
-      - 'target/linux/rtl9617c/**'
-      - '.github/workflows/build-rtl9617c.yml'
-  schedule:
-    # 每天 04:00（UTC，即北京时间 12:00）自动构建一次；不需要可删除本段
+
+permissions:
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -44,7 +42,7 @@ jobs:
             p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
             python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig \
             texinfo uglifyjs unzip vim wget xmlto xxd zlib1g-dev zstd
-          # 为 clang-18 / llvm-18 等建立不带版本号的软链接，供构建脚本直接调用
+          # unversioned symlinks for clang/llvm tools used by the build scripts
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
           sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-18 100
           sudo update-alternatives --install /usr/bin/llvm-objcopy llvm-objcopy /usr/bin/llvm-objcopy-18 100
@@ -63,20 +61,18 @@ jobs:
 
       - name: Generate config
         run: |
-          # TYFZA1 2.5G 对应 profile: tianyi_tyfza1_2p5g
+          # profile: tianyi_tyfza1_2p5g (TYFZA1 2.5G FPGA)
           cat > .config <<'EOF'
           CONFIG_TARGET_rtl9617c=y
           CONFIG_TARGET_rtl9617c_generic=y
           CONFIG_TARGET_MULTI_PROFILE=y
           CONFIG_TARGET_rtl9617c_generic_DEVICE_tianyi_tyfza1_2p5g=y
-          # LuCI —— 按需增减，取消注释即可启用
           CONFIG_PACKAGE_luci=y
           # CONFIG_PACKAGE_luci-app-rtl9617c-pon=y
           # CONFIG_PACKAGE_luci-app-rtl9617c-pe=y
           # CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y
           # CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2=y
           # CONFIG_PACKAGE_luci-app-fttr=y
-          # 可选小工具（默认不选）
           # CONFIG_PACKAGE_luci-app-rtl9617c-status-temp=y
           EOF
           make defconfig
@@ -100,27 +96,24 @@ jobs:
           path: release/
           retention-days: 30
 
-      # 每次构建成功后自动发布到 GitHub Release：
-      # 使用同名 tag "firmware"（主分支触发器时 tag_name 固定为 firmware，重复构建会覆盖更新）
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: firmware
-          name: "RTL9617C TYFZA1 2.5G 固件"
+          name: "RTL9617C TYFZA1 2.5G"
           body: |
-            ## RTL9617C TYFZA1 2.5G (FPGA) 固件
+            ## RTL9617C TYFZA1 2.5G (FPGA)
 
-            - 目标设备：天翼 TYFZA1 2.5G（FPGA）
-            - Target Profile：`tianyi_tyfza1_2p5g`
-            - 触发分支：`${{ github.ref_name }}`
-            - 提交：`${{ github.sha }}`
+            - Profile: tianyi_tyfza1_2p5g
+            - Branch: ${{ github.ref_name }}
+            - Commit: ${{ github.sha }}
 
-            刷机前请务必核对设备板卡型号：`cat /tmp/sysinfo/board_name` 需与镜像匹配。
+            Verify board name before flashing: cat /tmp/sysinfo/board_name
 
-            | 文件名 | 用途 |
+            | File | Use |
             | --- | --- |
-            | `*-initramfs-recovery.itb` | 恢复镜像（U-Boot TFTP `bootm`） |
-            | `*-squashfs-sysupgrade.itb` | 正式刷机镜像（刷前 `sysupgrade -T` 校验） |
+            | *-initramfs-recovery.itb | recovery image (U-Boot TFTP bootm) |
+            | *-squashfs-sysupgrade.itb | production sysupgrade image |
           files: release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
