@@ -58,6 +58,15 @@ jobs:
         with:
           key: rtl9617c-tyfza1-2p5g
 
+      # rtl9617c-pon-control / openwrt-fttr are Rust and cross-compile to
+      # aarch64-unknown-linux-musl using the runner's rustup toolchain.
+      # That target is NOT installed by default -> error[E0463] core not found.
+      - name: Install Rust musl target
+        run: |
+          rustup target add aarch64-unknown-linux-musl
+          rustc --version
+          rustup target list --installed
+
       - name: Update and install feeds
         run: |
           ./scripts/feeds update -a
