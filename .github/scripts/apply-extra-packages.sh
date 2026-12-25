@@ -10,8 +10,10 @@
 #   OPT_RTL9617C_QOS_V1 / OPT_RTL9617C_IPTV_V2 / OPT_RTL9617C_MULTIWAN /
 #   OPT_RTL9617C_STATUS_TEMP
 #       true | false（PON/PE/QoS-v2/IPTV/状态挂件默认 true，QoS-v1/MultiWAN 默认 false）
-#   OPT_OPENCLASH / OPT_PASSWALL2 / OPT_MOSDNS / OPT_LUCKY / OPT_WIREGUARD
+#   OPT_OPENCLASH / OPT_NIKKI / OPT_PASSWALL2 / OPT_MOSDNS / OPT_LUCKY / OPT_WIREGUARD
 #       true | false（默认 false）
+#   OPT_MAOFAN
+#       true | false（默认 true；MaoFan 主题 + 仪表盘所需的 4 个包）
 #   EXTRA_PACKAGES
 #       空格 / 逗号分隔的额外 package 名
 #   OPTIONAL_PACKAGES_FILE
@@ -117,6 +119,25 @@ if [ "${OPT_OPENCLASH:-false}" = "true" ]; then
   # OpenClash 硬依赖 dnsmasq-full，与基础配置中的 dnsmasq 互斥
   enable_pkg dnsmasq-full
   disable_pkg dnsmasq
+fi
+
+if [ "${OPT_NIKKI:-false}" = "true" ]; then
+  echo "--- 插件: Nikki + Mihomo ---"
+  # mihomo-meta 提供虚拟包 mihomo（nikki 的依赖），与 mihomo-alpha 互斥
+  enable_pkg mihomo-meta
+  enable_pkg nikki
+  enable_pkg luci-app-nikki
+  enable_pkg luci-i18n-nikki-zh-cn
+fi
+
+# MaoFan 主题 + 家庭网络仪表盘。主题包自身的 uci-defaults 只注册主题，
+# 默认激活由 diy-part1.sh 注入的 99-maofan-default 完成。
+if [ "${OPT_MAOFAN:-true}" = "true" ]; then
+  echo "--- 主题: MaoFan（猫点饭）---"
+  enable_pkg luci-theme-maofan
+  enable_pkg maofan-data
+  enable_pkg maofan-stun
+  enable_pkg luci-app-maofan
 fi
 
 if [ "${OPT_PASSWALL2:-false}" = "true" ]; then
