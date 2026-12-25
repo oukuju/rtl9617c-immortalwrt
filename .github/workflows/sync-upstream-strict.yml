@@ -1,0 +1,88 @@
+# 放到 fork 的 .github/workflows/sync-upstream-strict.yml
+#
+# 作用：把上游 master 合并进 fork 的 master，同时让三个定制文件保持为
+#       fork 上已有的版本（即我们的 OpenClash / Nikki / Mihomo 定制版）。
+#
+# 必须先在 fork 的 Actions secrets 中添加 SYNC_TOKEN：
+#   能写入 fork 的 Contents + Workflows（修改 workflow 文件需要），
+#   且能读取上游（上游是公开仓库时不需要额外授权）。
+#
+# 注意：本 workflow 每次都会忽略上游对 PROTECTED_FILES 的改动。
+#       上游改了这三个文件时，需要你自己查看 diff 并决定是否把上游改进
+#       手工合入你的定制版本，否则固件构建可能逐渐落后于上游。
+
+name: Sync upstream and keep custom builder files
+
+on:
+  schedule:
+    - cron: '17 4 * * *'   # UTC 04:17，即北京时间 12:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: crysister/rtl9617c-immortalwrt
+  UPSTREAM_BRANCH: master
+  SYNC_BRANCH: master
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Merge upstream, keeping the three custom files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch upstream "${UPSTREAM_BRANCH}"
+          UPSTREAM_REF="upstream/${UPSTREAM_BRANCH}"
+
+          if git merge-base --is-ancestor "$UPSTREAM_REF" HEAD; then
+            echo "Already up to date with ${UPSTREAM_REPO}@${UPSTREAM_BRANCH}."
+            exit 0
+          fi
+
+          # 冲突时 git merge 返回非 0，但 MERGE_HEAD 已存在；下面会针对性地处理。
+          if ! git merge --no-commit --no-ff "$UPSTREAM_REF"; then
+            echo "Merge reported conflicts; checking which files are involved..."
+          fi
+          if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+            echo "::error::Merge did not start; refusing to continue."
+            git status --short
+            exit 1
+          fi
+
+          # 关键：用合并开始前的 HEAD 版本覆盖暂存区和工作区，
+          # 这样三个文件在本次 merge commit 中逐字节保持为本地定制版。
+          PROTECTED_FILES=(
+            ".github/workflows/openwrt-builder.yml"
+            "diy-part1.sh"
+            ".github/scripts/apply-extra-packages.sh"
+          )
+          git checkout HEAD -- "${PROTECTED_FILES[@]}"
+
+          # 其它路径仍有冲突时不擅自选择任何一方：失败退出，不 push。
+          mapfile -t CONFLICTS < <(git diff --name-only --diff-filter=U)
+          if [ "${#CONFLICTS[@]}" -gt 0 ]; then
+            echo "::error::以下文件冲突，需要本地手工解决后提交并推送："
+            printf '::error::  %s\n' "${CONFLICTS[@]}"
+            exit 1
+          fi
+
+          git commit -m "Merge upstream ${UPSTREAM_BRANCH} (keep custom builder files)"
+          git push origin "HEAD:${SYNC_BRANCH}"
