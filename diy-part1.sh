@@ -277,6 +277,7 @@ ADD_ZEROTIER_LUCI="${ADD_ZEROTIER_LUCI:-true}"  # luci-app-zerotier（若上游 
 
 ADD_PASSWALL2="${ADD_PASSWALL2:-false}"   # luci-app-passwall2
 ADD_OPENCLASH="${ADD_OPENCLASH:-false}"   # luci-app-openclash ⚠ 依赖 Ruby/Rust，编译极慢
+ADD_NIKKI="${ADD_NIKKI:-true}"            # Nikki（透明代理）+ 从源码编译 mihomo-meta 内核
 ADD_MOSDNS="${ADD_MOSDNS:-false}"         # luci-app-mosdns
 ADD_LUCKY="${ADD_LUCKY:-false}"           # luci-app-lucky（DDNS + 反向代理）
 
@@ -284,6 +285,62 @@ USES_IMMORTAL_LUCI=false
 if [ -f feeds.conf.default ] && grep -qi 'immortalwrt/luci' feeds.conf.default; then
   USES_IMMORTAL_LUCI=true
   echo "ℹ️ 检测到上游 feeds 使用 immortalwrt/luci（自带 luci-app-zerotier）"
+fi
+
+# ---------------------------------------------------------
+# Nikki feed（必须在 workflow 的 Update feeds 之前写入）
+#   nikki / luci-app-nikki / luci-i18n-nikki-zh-cn
+#   mihomo-meta / mihomo-alpha（两个内核包二选一，默认选稳定的 mihomo-meta）
+# 注意：Nikki 要求 OpenWrt >= 24.10、Linux >= 5.13、firewall4。
+# ---------------------------------------------------------
+if [ "$ADD_NIKKI" = "true" ]; then
+  if ! grep -qE '^[[:space:]]*src-git[[:space:]]+nikki[[:space:]]' feeds.conf.default; then
+    echo 'src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main' >> feeds.conf.default
+    echo "✅ 已追加 Nikki feed"
+  fi
+fi
+
+# ---------------------------------------------------------
+# MaoFan（猫点饭）LuCI 主题 + 家庭网络仪表盘
+# 仓库的 packages/ 下是标准 OpenWrt 包，但不在 feed 根目录，
+# 因此只浅克隆并把 packages/ 复制到 package/custom/maofan/。
+# 默认启用；不需要时把 ADD_MAOFAN 改成 false 即可。
+# ---------------------------------------------------------
+ADD_MAOFAN="${ADD_MAOFAN:-true}"
+if [ "$ADD_MAOFAN" = "true" ]; then
+  MAOFAN_TMP="$(mktemp -d)"
+  MAOFAN_SRC="$MAOFAN_TMP/luci-theme-maofan"
+  if ! git clone --depth 1 -b main https://github.com/huladabang/luci-theme-maofan.git "$MAOFAN_SRC" 2>&1 | tail -3; then
+    rm -rf "$MAOFAN_TMP"
+    echo "::error::MaoFan 主题源码拉取失败"
+    exit 1
+  fi
+  for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+    if [ ! -f "$MAOFAN_SRC/packages/$pkg/Makefile" ]; then
+      rm -rf "$MAOFAN_TMP"
+      echo "::error::MaoFan 包缺失或仓库结构变化: packages/$pkg/Makefile"
+      exit 1
+    fi
+  done
+  rm -rf "$PKG_DIR/maofan"
+  mkdir -p "$PKG_DIR/maofan"
+  cp -a "$MAOFAN_SRC/packages/." "$PKG_DIR/maofan/"
+  rm -rf "$MAOFAN_TMP"
+
+  # 主题包自己的 30-luci-theme-maofan 只注册主题，不会激活它。
+  # 增加一个更高编号的 uci-defaults（排在 argon 的 30 脚本之后），
+  # 让刷机后首次启动默认使用 MaoFan。
+  MAOFAN_UCI_DIR="$PKG_DIR/maofan/luci-theme-maofan/root/etc/uci-defaults"
+  mkdir -p "$MAOFAN_UCI_DIR"
+  cat > "$MAOFAN_UCI_DIR/99-maofan-default" <<'EOF'
+#!/bin/sh
+uci -q set luci.themes.Maofan='/luci-static/maofan'
+uci -q set luci.main.mediaurlbase='/luci-static/maofan'
+uci -q commit luci
+exit 0
+EOF
+  chmod 0755 "$MAOFAN_UCI_DIR/99-maofan-default"
+  echo "✅ MaoFan 主题、仪表盘、采集后端与 STUN 工具包已就绪"
 fi
 
 # ---------------------------------------------------------
@@ -345,6 +402,35 @@ if [ "$ADD_OPENCLASH" = "true" ]; then
     echo "::error::luci-app-openclash Makefile 不存在（OpenClash 仓库结构可能变化）"
     exit 1
   fi
+
+  # OpenClash 的 LuCI 包不包含内核。把它自己的 Meta（Mihomo）内核放进包的
+  # root/ 目录，随 luci-app-openclash 一起安装到 /etc/openclash/core/clash_meta。
+  # RTL9617C 是 aarch64_cortex-a53，OpenClash 把它映射为 linux-arm64。
+  # 不下载这个内核也不会导致编译失败，但设备首次启动时会联网下载它。
+  OC_CORE_DIR="$PKG_DIR/luci-app-openclash/root/etc/openclash/core"
+  if [ ! -x "$OC_CORE_DIR/clash_meta" ]; then
+    OC_CORE_URL="https://raw.githubusercontent.com/vernesong/OpenClash/core/master/meta/clash-linux-arm64.tar.gz"
+    OC_TMP="$(mktemp -d)"
+    echo "--- 下载 OpenClash Meta 内核（linux-arm64）---"
+    if ! curl -fL --retry 3 --retry-delay 5 "$OC_CORE_URL" -o "$OC_TMP/core.tar.gz"; then
+      rm -rf "$OC_TMP"
+      echo "::error::OpenClash Meta 内核下载失败"
+      exit 1
+    fi
+    if ! tar -xzf "$OC_TMP/core.tar.gz" -C "$OC_TMP" clash; then
+      rm -rf "$OC_TMP"
+      echo "::error::OpenClash Meta 内核解包失败"
+      exit 1
+    fi
+    mkdir -p "$OC_CORE_DIR"
+    install -m 0755 "$OC_TMP/clash" "$OC_CORE_DIR/clash_meta"
+    rm -rf "$OC_TMP"
+  fi
+  if [ ! -x "$OC_CORE_DIR/clash_meta" ]; then
+    echo "::error::OpenClash Meta 内核未能放入包内"
+    exit 1
+  fi
+  echo "✅ 已内置 OpenClash Meta 内核: root/etc/openclash/core/clash_meta"
 fi
 
 # ---------------------------------------------------------
