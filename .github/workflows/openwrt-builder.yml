@@ -69,9 +69,14 @@ on:
           - 'true'
           - 'false'
       openclash:
-        description: '可选插件：OpenClash（自动切换 dnsmasq-full，首次编译较慢）'
+        description: '可选插件：OpenClash（使用它自己的 Meta/Mihomo 内核；自动切换 dnsmasq-full）'
         required: false
-        default: false
+        default: true
+        type: boolean
+      nikki:
+        description: '可选插件：Nikki（Mihomo 透明代理；会同时编译 mihomo-meta 内核）'
+        required: false
+        default: true
         type: boolean
       passwall2:
         description: '可选插件：PassWall 2（拉取 openwrt-passwall2 + passwall-packages）'
@@ -259,7 +264,9 @@ jobs:
 
     - name: Load custom feeds
       env:
-        ADD_OPENCLASH: ${{ github.event.inputs.openclash || 'false' }}
+        # push 事件没有 inputs，必须用 || 后面的值作为自动构建的默认值
+        ADD_OPENCLASH: ${{ github.event.inputs.openclash || 'true' }}
+        ADD_NIKKI: ${{ github.event.inputs.nikki || 'true' }}
         ADD_PASSWALL2: ${{ github.event.inputs.passwall2 || 'false' }}
         ADD_MOSDNS: ${{ github.event.inputs.mosdns || 'false' }}
         ADD_LUCKY: ${{ github.event.inputs.lucky || 'false' }}
@@ -347,7 +354,8 @@ jobs:
         OPT_RTL9617C_IPTV_V2: ${{ github.event.inputs.rtl9617c_iptv_v2 || 'true' }}
         OPT_RTL9617C_MULTIWAN: ${{ github.event.inputs.rtl9617c_multiwan || 'false' }}
         OPT_RTL9617C_STATUS_TEMP: ${{ github.event.inputs.rtl9617c_status_temp || 'true' }}
-        OPT_OPENCLASH: ${{ github.event.inputs.openclash || 'false' }}
+        OPT_OPENCLASH: ${{ github.event.inputs.openclash || 'true' }}
+        OPT_NIKKI: ${{ github.event.inputs.nikki || 'true' }}
         OPT_PASSWALL2: ${{ github.event.inputs.passwall2 || 'false' }}
         OPT_MOSDNS: ${{ github.event.inputs.mosdns || 'false' }}
         OPT_LUCKY: ${{ github.event.inputs.lucky || 'false' }}
